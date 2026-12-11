@@ -55,6 +55,7 @@ public class VoiceImeService extends InputMethodService {
     private volatile int pendingAsr;
 
     private AudioRecord audioRecord;
+    private volatile AsrEngine.StreamSession streamSession;
     private InputConnection targetIc;
     private int totalSamples;
     private long recStart;
@@ -154,6 +155,11 @@ public class VoiceImeService extends InputMethodService {
                     ar.stop();
                 } catch (Throwable ignored) {
                 }
+            }
+            AsrEngine.StreamSession ss = streamSession;
+            streamSession = null;
+            if (ss != null) {
+                ss.cancel();
             }
             Led.off();
         }
@@ -261,7 +267,7 @@ public class VoiceImeService extends InputMethodService {
         if (destroyed || recordingActive) {
             return true;
         }
-        if (!engine.isReady()) {
+        if (!engine.isReadyFor(Prefs.mode(this))) {
             int st = AsrEngine.getStateCode();
             if (st == AsrEngine.ST_LOADING) {
                 toast("模型加载中，请稍候…");
@@ -309,13 +315,34 @@ public class VoiceImeService extends InputMethodService {
             }
             return;
         }
+        AsrEngine.StreamSession ss = null;
+        if (Prefs.mode(this) == AsrEngine.MODE_STREAM) {
+            try {
+                ss = engine.openStream();
+            } catch (Throwable t) {
+                Diag.log("流式会话创建失败: " + t);
+            }
+            if (ss == null) {
+                recordingActive = false;
+                targetIc = null;
+                main.removeCallbacks(ledKeeper);
+                Led.off();
+                try {
+                    ar.release();
+                } catch (Throwable ignored) {
+                }
+                toast("流式模型不可用，请在设置里重新选择识别模式");
+                return;
+            }
+        }
         synchronized (pcmLock) {
             pcm.reset();
             totalSamples = 0;
         }
+        streamSession = ss;
         audioRecord = ar;
         recordingFlag = true;
-        Diag.log("开始录音");
+        Diag.log("开始录音（" + AsrEngine.getModeLabel(Prefs.mode(this)) + "）");
         Thread t = new Thread(() -> readLoop(ar), "voice-rec");
         t.start();
     }
@@ -359,6 +386,10 @@ public class VoiceImeService extends InputMethodService {
                     synchronized (pcmLock) {
                         pcm.write(buf, 0, n);
                         totalSamples += n / 2;
+                    }
+                    AsrEngine.StreamSession ss = streamSession;
+                    if (ss != null) {
+                        ss.accept(toFloat(buf, n));
                     }
                     if (totalSamples >= SAMPLE_RATE * MAX_SECONDS) {
                         main.post(() -> {
@@ -410,9 +441,13 @@ public class VoiceImeService extends InputMethodService {
             }
         }
 
+        final AsrEngine.StreamSession ss = streamSession;
+        streamSession = null;
         final byte[] data;
+        final int samples;
         synchronized (pcmLock) {
             data = pcm.toByteArray();
+            samples = totalSamples;
         }
         final InputConnection ic = targetIc;
         targetIc = null;
@@ -420,7 +455,10 @@ public class VoiceImeService extends InputMethodService {
         long ms = SystemClock.elapsedRealtime() - recStart;
         Diag.log("录音结束 " + ms + " ms, " + data.length + " 字节");
 
-        if (data.length < 640) {
+        if (samples < 320) {
+            if (ss != null) {
+                ss.cancel();
+            }
             toast("录音太短");
             return;
         }
@@ -431,9 +469,13 @@ public class VoiceImeService extends InputMethodService {
                 String text = null;
                 String err = null;
                 try {
-                    text = engine.transcribe(toFloat(data));
-                    if (text != null && engine.isPunctReady() && Prefs.punct(VoiceImeService.this)) {
-                        text = engine.punctuate(text);
+                    // X-ASR 自带标点；这里只清掉 Zipformer 插入的多余中文空格。
+                    String raw = ss != null
+                            ? ss.finish()
+                            : engine.transcribe(toFloat(data));
+                    text = TextCleanup.cjkTrim(raw);
+                    if (text != null && !Prefs.punct(VoiceImeService.this)) {
+                        text = TextCleanup.stripPunctuation(text);
                     }
                 } catch (Throwable t) {
                     err = String.valueOf(t);
@@ -467,6 +509,11 @@ public class VoiceImeService extends InputMethodService {
             } catch (Throwable ignored) {
             }
         }
+        AsrEngine.StreamSession ss = streamSession;
+        streamSession = null;
+        if (ss != null) {
+            ss.cancel();
+        }
         targetIc = null;
         synchronized (pcmLock) {
             pcm.reset();
@@ -497,7 +544,7 @@ public class VoiceImeService extends InputMethodService {
         if (text == null) {
             text = "";
         }
-        text = text.replaceAll("(?<=[\\p{IsHan}])\\s+(?=[\\p{IsHan}])", "").trim();
+        text = TextCleanup.cjkTrim(text);
         if (text.isEmpty()) {
             toast("未识别到语音");
             return;
@@ -519,9 +566,14 @@ public class VoiceImeService extends InputMethodService {
     }
 
     private static float[] toFloat(byte[] data) {
-        int n = data.length / 2;
+        return toFloat(data, data.length);
+    }
+
+    /** 只转换前 len 字节（len 为偶数）。 */
+    private static float[] toFloat(byte[] data, int len) {
+        int n = len / 2;
         float[] f = new float[n];
-        ByteBuffer bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer bb = ByteBuffer.wrap(data, 0, len).order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < n; i++) {
             f[i] = bb.getShort() / 32768.0f;
         }

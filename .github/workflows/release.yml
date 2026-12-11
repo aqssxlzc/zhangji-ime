@@ -53,8 +53,8 @@ jobs:
           path: |
             .cache
             vendor
-            app/assets/para
-            app/assets/punc
+            app/assets/x-asr
+            app/assets/x-asr-stream
           key: deps-${{ hashFiles('scripts/fetch-deps.sh') }}
 
       - name: 还原签名密钥

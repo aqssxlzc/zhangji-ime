@@ -3,8 +3,8 @@ build/
 dist/
 vendor/
 app/voiceime.keystore
-app/assets/para/
-app/assets/punc/
+# 模型体积约 330MB，由 scripts/fetch-deps.sh 下载，不提交
+app/assets/
 *.apk
 *.keystore
 *.jks

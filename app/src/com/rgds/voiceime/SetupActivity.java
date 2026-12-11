@@ -132,7 +132,7 @@ public class SetupActivity extends Activity {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable ignored) {
         }
-        sub.setText("本地 Paraformer-zh · 按住热键听写 · v" + version);
+        sub.setText("本地 X-ASR 中英（整段 / 流式可切换，内置标点） · 按住热键听写 · v" + version);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         sub.setTextColor(MUTED);
         sub.setPadding(0, dp(6), 0, dp(8));
@@ -172,15 +172,27 @@ public class SetupActivity extends Activity {
 
         root.addView(section("选项"));
         CheckBox punct = new CheckBox(this);
-        punct.setText("自动添加标点");
+        punct.setText("保留标点（模型内置，关闭则自动去除）");
         punct.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         punct.setTextColor(TEXT);
         punct.setChecked(Prefs.punct(this));
         punct.setOnCheckedChangeListener((buttonView, checked) -> {
             Prefs.setPunct(this, checked);
-            toast(checked ? "已开启自动标点" : "已关闭自动标点");
+            toast(checked ? "已保留模型标点" : "已关闭标点，上屏时会自动去除");
         });
         root.addView(punct);
+
+        CheckBox stream = new CheckBox(this);
+        stream.setText("流式识别（松手更快，准确率略低）");
+        stream.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        stream.setTextColor(TEXT);
+        stream.setChecked(Prefs.mode(this) == AsrEngine.MODE_STREAM);
+        stream.setOnCheckedChangeListener((buttonView, checked) -> {
+            Prefs.setMode(this, checked ? AsrEngine.MODE_STREAM : AsrEngine.MODE_OFFLINE);
+            toast(checked ? "已切换流式，正在重新加载模型…" : "已切换整段，正在重新加载模型…");
+            ModelService.reload(this);
+        });
+        root.addView(stream);
 
         root.addView(section("测试输入框"));
         EditText test = new EditText(this);
@@ -208,10 +220,13 @@ public class SetupActivity extends Activity {
                         + "  12 秒内捕获并立刻生效。默认 R1，可随时恢复。\n"
                         + "· 支持 A/B/X/Y/L1/R1/L2/R2/Select/Start 等手柄按键。\n\n"
                         + "说明\n"
-                        + "· 打开本应用或开机后，模型会自动加载并常驻内存（约 10 秒），\n"
+                        + "· 打开本应用或开机后，模型会自动加载并常驻内存（约 20-30 秒），\n"
                         + "  不需要等到按键才加载。\n"
                         + "· 为保证常驻，通知栏会有一条低优先级的「语音输入」通知。\n"
-                        + "· 自动标点默认开启，可在「选项」里关闭；标点由本地 int8 模型添加。\n"
+                        + "· 标点由 X-ASR 模型直接解码得到，不需要单独的标点模型；\n"
+                        + "  默认保留，可在「选项」里关闭，关闭后上屏时自动去掉标点。\n"
+                        + "· 识别模式：整段（默认，准确率略高）或流式（边录边识别，松手更快）。\n"
+                        + "  切换后需要重新加载模型，约 20-35 秒。\n"
                         + "· 本输入法没有可见键盘，只占 1 像素；点输入框看不到键盘是正常的。\n"
                         + "· 模型与音频全部在本机处理，不联网。\n"
                         + "· 备用触发：通知栏快捷设置磁贴「语音输入」（需先在快捷设置里添加），\n"
@@ -306,8 +321,10 @@ public class SetupActivity extends Activity {
             tvIme.setText("输入法　" + (enabled ? "已启用" : "未启用")
                     + " · " + (selected ? "当前已选中" : "未选中"));
             tvService.setText("常驻服务　" + (modelSvc ? "运行中" : "未运行"));
-            tvModel.setText("本地模型　" + AsrEngine.getStateText());
-            tvPunct.setText("标点模型　" + AsrEngine.getPunctStateText());
+            tvModel.setText("本地模型　" + AsrEngine.getStateText()
+                    + " · " + AsrEngine.getModeLabel(Prefs.mode(this)));
+            tvPunct.setText("标点　" + (AsrEngine.getStateCode() == AsrEngine.ST_READY
+                    ? "内置（随 X-ASR 模型）" : "等待语音模型"));
             tvNotif.setText("常驻通知　" + (notif ? "已授权" : "未授权（通知不可见）"));
             String hotkey = HotkeyConfig.getName()
                     + "(" + HotkeyConfig.getCode() + ")";

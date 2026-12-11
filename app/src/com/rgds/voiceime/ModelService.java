@@ -16,7 +16,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 常驻前台服务：负责加载并持有 Paraformer 模型。
+ * 常驻前台服务：负责加载并持有 X-ASR 模型（含标点）。
  * 输入法服务随时可能被系统回收，模型不跟着它走。
  */
 public class ModelService extends Service {
@@ -24,6 +24,7 @@ public class ModelService extends Service {
     private static final String CHANNEL_ID = "voice_model";
     private static final int NOTIF_ID = 1101;
     public static final String ACTION_LOAD = "com.rgds.voiceime.LOAD";
+    public static final String ACTION_RELOAD = "com.rgds.voiceime.RELOAD";
 
     private static volatile boolean running;
 
@@ -32,8 +33,17 @@ public class ModelService extends Service {
     private ExecutorService worker;
 
     public static void start(Context context) {
+        startIntent(context, ACTION_LOAD, "启动常驻服务失败: ");
+    }
+
+    /** 识别模式改变后，重新加载对应模型。 */
+    public static void reload(Context context) {
+        startIntent(context, ACTION_RELOAD, "重载模型失败: ");
+    }
+
+    private static void startIntent(Context context, String action, String errPrefix) {
         Context app = context.getApplicationContext();
-        Intent intent = new Intent(app, ModelService.class).setAction(ACTION_LOAD);
+        Intent intent = new Intent(app, ModelService.class).setAction(action);
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 app.startForegroundService(intent);
@@ -41,7 +51,7 @@ public class ModelService extends Service {
                 app.startService(intent);
             }
         } catch (Throwable t) {
-            Diag.log("启动常驻服务失败: " + t);
+            Diag.log(errPrefix + t);
         }
     }
 
@@ -60,7 +70,8 @@ public class ModelService extends Service {
         });
         createChannel();
         try {
-            startForeground(NOTIF_ID, notification(engine.isReady() ? "模型就绪" : "模型加载中…"));
+            startForeground(NOTIF_ID, notification(
+                    engine.isReadyFor(Prefs.mode(this)) ? "模型就绪" : "模型加载中…"));
         } catch (Throwable t) {
             Diag.log("startForeground 失败: " + t);
         }
@@ -71,41 +82,50 @@ public class ModelService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         try {
-            startForeground(NOTIF_ID, notification(engine.isReady() ? "模型就绪" : "模型加载中…"));
+            startForeground(NOTIF_ID, notification(
+                    engine.isReadyFor(Prefs.mode(this)) ? "模型就绪" : "模型加载中…"));
         } catch (Throwable t) {
             Diag.log("startForeground(restart) 失败: " + t);
         }
-        ensureLoaded();
+        if (intent != null && ACTION_RELOAD.equals(intent.getAction())) {
+            reloadModels();
+        } else {
+            ensureLoaded();
+        }
         return START_STICKY;
     }
 
     private void ensureLoaded() {
-        if (engine.isReady()) {
-            updateNotification(engine.isPunctReady() ? "模型就绪（含标点）" : "模型就绪");
-            worker.execute(() -> {
-                engine.loadPunct(getAssets());
-                main.post(() -> updateNotification(engine.isPunctReady()
-                        ? "模型就绪（含标点）" : "模型就绪（标点不可用）"));
-            });
+        final int mode = Prefs.mode(this);
+        final String label = AsrEngine.getModeLabel(mode);
+        if (engine.isReadyFor(mode)) {
+            updateNotification("模型就绪（" + label + "，含标点）");
             return;
         }
-        int st = AsrEngine.getStateCode();
-        if (st == AsrEngine.ST_LOADING) {
-            updateNotification("模型加载中…");
+        if (AsrEngine.getStateCode() == AsrEngine.ST_LOADING) {
+            updateNotification("模型加载中（" + label + "）…");
             return;
         }
-        updateNotification("模型加载中…");
-        Diag.log("常驻服务开始加载模型");
+        updateNotification("模型加载中（" + label + "）…");
+        Diag.log("常驻服务开始加载模型（" + label + "）");
         worker.execute(() -> {
-            engine.load(getAssets());
-            main.post(() -> updateNotification(engine.isReady()
-                    ? "模型就绪，正在加载标点…" : "模型加载失败"));
-            if (engine.isReady()) {
-                engine.loadPunct(getAssets());
-            }
-            main.post(() -> updateNotification(engine.isReady()
-                    ? (engine.isPunctReady() ? "模型就绪（含标点）" : "模型就绪（标点不可用）")
-                    : "模型加载失败"));
+            engine.load(getAssets(), mode);
+            main.post(() -> updateNotification(engine.isReadyFor(mode)
+                    ? "模型就绪（" + label + "，含标点）"
+                    : "模型加载失败：" + AsrEngine.getDetail()));
+        });
+    }
+
+    private void reloadModels() {
+        final int mode = Prefs.mode(this);
+        final String label = AsrEngine.getModeLabel(mode);
+        updateNotification("正在切换到" + label + "模型…");
+        Diag.log("切换识别模式: " + label);
+        worker.execute(() -> {
+            engine.load(getAssets(), mode);
+            main.post(() -> updateNotification(engine.isReadyFor(mode)
+                    ? "模型就绪（" + label + "，含标点）"
+                    : "模型加载失败：" + AsrEngine.getDetail()));
         });
     }
 

@@ -20,18 +20,15 @@
 - License: Apache-2.0
 - Used for: runtime dependency of the sherpa-onnx AAR
 
-## Paraformer-zh ASR model
+## X-ASR Zh-En punctuation model (Zipformer-Transducer, int8)
 
-- https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2023-09-14
-- Converter/host: k2-fsa (sherpa-onnx)
-- Original model: FunASR / Alibaba
-- Please read the model repository and FunASR license/terms before redistribution or commercial use.
-
-## CT-Transformer Chinese-English punctuation model (int8)
-
-- https://github.com/k2-fsa/sherpa-onnx/releases/tag/punctuation-models
-- Original model: FunASR / Alibaba
-- Please read the model repository and FunASR license/terms before redistribution or commercial use.
+- https://github.com/Gilgamesh-J/X-ASR
+- License: Apache-2.0
+- Packaged for sherpa-onnx: `k2-fsa/sherpa-onnx` release `asr-models`
+  - offline: `sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03`
+  - streaming: `sherpa-onnx-x-asr-960ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05`
+- Model choice matches the offline default in the fcitx5-vinput model registry.
+- Punctuation is part of the model vocabulary; no separate punctuation model is used.
 
 ## Android framework / SDK
 

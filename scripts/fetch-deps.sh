@@ -11,8 +11,10 @@ C="$ROOT/.cache"
 PLATFORM_URL="https://dl.google.com/android/repository/platform-34-ext7_r03.zip"
 AAR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.2/sherpa-onnx-2.0.2.aar"
 KOTLIN_URL="https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.2.21/kotlin-stdlib-2.2.21.jar"
-PARA_BASE="https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2023-09-14/resolve/main"
-PUNC_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/punctuation-models/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8.tar.bz2"
+# X-ASR 中英（词表自带标点）int8，fcitx5-vinput registry 默认离线模型
+XASR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03.tar.bz2"
+# 960ms 流式版，边录边解码
+XASR_STREAM_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-960ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2"
 
 for t in curl unzip tar; do
     command -v "$t" >/dev/null 2>&1 || {
@@ -21,7 +23,7 @@ for t in curl unzip tar; do
     }
 done
 
-mkdir -p "$V/aar" "$V/jni/arm64-v8a" "$A/para" "$A/punc" "$C"
+mkdir -p "$V/aar" "$V/jni/arm64-v8a" "$A/x-asr" "$A/x-asr-stream" "$C"
 
 fetch() { # url output
     local url="$1" out="$2"
@@ -64,29 +66,51 @@ fi
 # 3. Kotlin stdlib
 fetch "$KOTLIN_URL" "$V/kotlin-stdlib-2.2.21.jar"
 
-# 4. Paraformer-zh int8 ASR 模型
-fetch "$PARA_BASE/model.int8.onnx" "$A/para/model.int8.onnx"
-fetch "$PARA_BASE/tokens.txt" "$A/para/tokens.txt"
-
-# 5. CT-Transformer 中英标点 int8 模型
-if [ ! -f "$A/punc/model.int8.onnx" ] || [ ! -f "$A/punc/tokens.json" ]; then
-    fetch "$PUNC_URL" "$C/punc-int8.tar.bz2"
-    rm -rf "$C/punc"
-    mkdir -p "$C/punc"
-    tar -xjf "$C/punc-int8.tar.bz2" -C "$C/punc"
-    model="$(find "$C/punc" -name 'model.int8.onnx' | head -n 1)"
-    tokens="$(find "$C/punc" -name 'tokens.json' | head -n 1)"
-    [ -n "$model" ] && [ -n "$tokens" ] || {
-        echo "标点模型解包失败" >&2
+# 4. X-ASR 中英 int8 ASR 模型（标点已包含在词表/解码中）
+if [ ! -f "$A/x-asr/encoder.int8.onnx" ] || \
+   [ ! -f "$A/x-asr/decoder.onnx" ] || \
+   [ ! -f "$A/x-asr/joiner.int8.onnx" ] || \
+   [ ! -f "$A/x-asr/tokens.txt" ]; then
+    fetch "$XASR_URL" "$C/x-asr.tar.bz2"
+    rm -rf "$C/x-asr"
+    mkdir -p "$C/x-asr"
+    tar -xjf "$C/x-asr.tar.bz2" -C "$C/x-asr"
+    src="$(find "$C/x-asr" -maxdepth 2 -type d -name 'sherpa-onnx-x-asr-*' | head -n 1)"
+    [ -n "$src" ] || {
+        echo "X-ASR 模型解包失败" >&2
         exit 1
     }
-    cp "$model" "$A/punc/model.int8.onnx"
-    cp "$tokens" "$A/punc/tokens.json"
-    echo "已解包标点模型"
+    cp "$src/encoder-epoch-99-avg-1.int8.onnx" "$A/x-asr/encoder.int8.onnx"
+    cp "$src/decoder-epoch-99-avg-1.onnx" "$A/x-asr/decoder.onnx"
+    cp "$src/joiner-epoch-99-avg-1.int8.onnx" "$A/x-asr/joiner.int8.onnx"
+    cp "$src/tokens.txt" "$A/x-asr/tokens.txt"
+    echo "已解包 X-ASR 模型"
+fi
+
+# 5. X-ASR 960ms 流式模型（同样自带标点）
+if [ ! -f "$A/x-asr-stream/encoder.int8.onnx" ] || \
+   [ ! -f "$A/x-asr-stream/decoder.onnx" ] || \
+   [ ! -f "$A/x-asr-stream/joiner.int8.onnx" ] || \
+   [ ! -f "$A/x-asr-stream/tokens.txt" ]; then
+    fetch "$XASR_STREAM_URL" "$C/x-asr-stream.tar.bz2"
+    rm -rf "$C/x-asr-stream"
+    mkdir -p "$C/x-asr-stream"
+    tar -xjf "$C/x-asr-stream.tar.bz2" -C "$C/x-asr-stream"
+    src="$(find "$C/x-asr-stream" -maxdepth 2 -type d -name 'sherpa-onnx-x-asr-*' | head -n 1)"
+    [ -n "$src" ] || {
+        echo "X-ASR 流式模型解包失败" >&2
+        exit 1
+    }
+    cp "$src/encoder.int8.onnx" "$A/x-asr-stream/encoder.int8.onnx"
+    cp "$src/decoder.onnx" "$A/x-asr-stream/decoder.onnx"
+    cp "$src/joiner.int8.onnx" "$A/x-asr-stream/joiner.int8.onnx"
+    cp "$src/tokens.txt" "$A/x-asr-stream/tokens.txt"
+    echo "已解包 X-ASR 流式模型"
 fi
 
 echo
 echo "依赖就绪："
 ls -lh "$V/android.jar" "$V/aar/classes.jar" "$V/kotlin-stdlib-2.2.21.jar"
 ls -lh "$V/jni/arm64-v8a/"
-ls -lh "$A/para/" "$A/punc/"
+ls -lh "$A/x-asr/"
+ls -lh "$A/x-asr-stream/"

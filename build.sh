@@ -20,10 +20,20 @@ for f in "$SDK" "$AAR" "$KOTLIN"; do
         exit 1
     fi
 done
-if [ ! -f "$APP/assets/para/model.int8.onnx" ]; then
-    echo "missing model asset" >&2
-    exit 1
-fi
+for f in \
+    "$APP/assets/x-asr/encoder.int8.onnx" \
+    "$APP/assets/x-asr/decoder.onnx" \
+    "$APP/assets/x-asr/joiner.int8.onnx" \
+    "$APP/assets/x-asr/tokens.txt" \
+    "$APP/assets/x-asr-stream/encoder.int8.onnx" \
+    "$APP/assets/x-asr-stream/decoder.onnx" \
+    "$APP/assets/x-asr-stream/joiner.int8.onnx" \
+    "$APP/assets/x-asr-stream/tokens.txt"; do
+    if [ ! -f "$f" ]; then
+        echo "missing model asset: $f" >&2
+        exit 1
+    fi
+done
 
 if [ ! -f "$KEYSTORE" ]; then
     echo "generating keystore ..."
